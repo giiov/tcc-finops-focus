@@ -1,4 +1,6 @@
 import json
+import os
+import tempfile
 
 import pandas as pd
 
@@ -50,6 +52,20 @@ def converter_arquivo(caminho_arquivo):
     df_focus = CONVERSORES[formato](caminho_arquivo)
     return formato, df_focus
 
+def converter_bytes(conteudo):
+    #o mesmo que converter_arquivo, mas a partir do conteúdo do arquivo em memória (bytes)
+    #usado no upload e também quando a Ada reabre um arquivo guardado no storage
+    #os conversores recebem um caminho, então salvamos numa pasta temporária;
+    #o "with" apaga a pasta (e o csv) sozinho no fim, mesmo se der erro
+    with tempfile.TemporaryDirectory() as pasta:
+        caminho = os.path.join(pasta, "entrada.csv")
+        with open(caminho, "wb") as f:
+            f.write(conteudo)
+
+        formato, df_focus = converter_arquivo(caminho)
+        identificadas = colunas_identificadas(caminho, formato)
+
+    return formato, df_focus, identificadas
 
 def colunas_identificadas(caminho_arquivo, formato):
     #quais colunas do csv original foram reconhecidas e para qual coluna FOCUS cada uma foi

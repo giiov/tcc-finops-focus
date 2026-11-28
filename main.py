@@ -14,8 +14,7 @@ from src.autenticacao import UsuarioAtual, usuario_atual
 from src.conversao import (
     FormatoNaoReconhecido,
     colunas_focus_preenchidas,
-    colunas_identificadas,
-    converter_arquivo,
+    converter_bytes,
     custo_por_categoria,
     custo_por_dia,
     custo_por_servico,
@@ -84,20 +83,17 @@ def converter(
     if len(conteudo) > limite_bytes:
         raise HTTPException(status_code=413, detail=f"O arquivo passa do limite de {LIMITE_MB} MB.")
 
-    #os conversores recebem um caminho de arquivo, então salvamos o upload numa pasta temporária
-    #o "with" apaga a pasta (e o csv) sozinho no fim, mesmo se der erro
-    with tempfile.TemporaryDirectory() as pasta:
-        caminho = os.path.join(pasta, "entrada.csv")
-        with open(caminho, "wb") as f:
-            f.write(conteudo)
+    try:
+        formato, df_focus, identificadas = converter_bytes(conteudo)
+    except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError):
+        raise HTTPException(status_code=400, detail="Não consegui ler o arquivo como CSV.")
+    except FormatoNaoReconhecido:
+        raise HTTPException(status_code=422, detail="Não foi possível identificar o provedor do arquivo.")
 
-        try:
-            formato, df_focus = converter_arquivo(caminho)
-            identificadas = colunas_identificadas(caminho, formato)
-        except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError):
-            raise HTTPException(status_code=400, detail="Não consegui ler o arquivo como CSV.")
-        except FormatoNaoReconhecido:
-            raise HTTPException(status_code=422, detail="Não foi possível identificar o provedor do arquivo.")
+    #o histórico (e o arquivo no storage) é gravado só depois de a conversão dar certo
+    conversao_id = registrar_conversao(
+        usuario, arquivo.filename, formato, len(df_focus), conteudo
+    )
 
     #o histórico é gravado só depois de a conversão dar certo
     conversao_id = registrar_conversao(
