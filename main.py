@@ -95,11 +95,6 @@ def converter(
         usuario, arquivo.filename, formato, len(df_focus), conteudo
     )
 
-    #o histórico é gravado só depois de a conversão dar certo
-    conversao_id = registrar_conversao(
-        usuario, arquivo.filename, formato, len(df_focus), len(conteudo)
-    )
-
     return {
         "conversao_id": conversao_id,
         "formato": formato,
