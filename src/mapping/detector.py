@@ -1,4 +1,4 @@
-import pandas as pd
+from src.leitura import ler_colunas
 
 from src.mapping.gcp_mapping import GCP_MAPPING
 from src.mapping.aws_mapping import AWS_MAPPING
@@ -10,8 +10,7 @@ from src.mapping.oracle_mapping import ORACLE_MAPPING
 def detectar_formato(caminho_arquivo):
 
     #lê apenas o cabeçalho do arquivo (nrows=0), sem carregar os dados, pra saber quais colunas existem
-    colunas_arquivo = set(pd.read_csv(caminho_arquivo, nrows=0).columns)
-
+    colunas_arquivo = set(ler_colunas(caminho_arquivo))
     #transforma as chaves de cada mapping em conjunto, para a comparação
     colunas_gcp = set(GCP_MAPPING.keys())
     colunas_aws = set(AWS_MAPPING.keys())

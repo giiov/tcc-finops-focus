@@ -12,6 +12,7 @@ from src.assistente.ai.assistente import MAX_MENSAGEM_HISTORICO, ErroAssistente,
 from src.assistente.ai.contexto_arquivo import montar_contexto_arquivo
 from src.autenticacao import UsuarioAtual, usuario_atual
 from src.conversao import converter_bytes
+from src.leitura import obter_extensao
 
 logger = logging.getLogger(__name__)
 

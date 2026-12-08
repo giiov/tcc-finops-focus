@@ -5,6 +5,7 @@ import tempfile
 import pandas as pd
 
 from src.mapping.detector import detectar_formato
+from src.leitura import ArquivoIlegivel, ler_colunas
 from src.mapping.aws_mapping import AWS_MAPPING
 from src.mapping.gcp_mapping import GCP_MAPPING
 from src.mapping.azure_mapping import AZURE_MAPPING
@@ -36,13 +37,12 @@ class FormatoNaoReconhecido(Exception):
     #erro só nosso: o csv é válido, mas não parece ser de nenhum dos 4 provedores
     pass
 
-
 def converter_arquivo(caminho_arquivo):
     #detecta o provedor, chama o conversor certo e devolve (formato, tabela focus)
     #não sabe nada de web: recebe um caminho e devolve uma tabela, por isso dá para testar sem a api
     try:
         formato = detectar_formato(caminho_arquivo)
-    except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError):
+    except ArquivoIlegivel:
         #arquivo ilegível: deixa subir como está, quem chamou decide o que responder
         raise
     except ValueError as erro:
@@ -52,13 +52,13 @@ def converter_arquivo(caminho_arquivo):
     df_focus = CONVERSORES[formato](caminho_arquivo)
     return formato, df_focus
 
-def converter_bytes(conteudo):
+def converter_bytes(conteudo, extensao=".csv"):
     #o mesmo que converter_arquivo, mas a partir do conteúdo do arquivo em memória (bytes)
     #usado no upload e também quando a Ada reabre um arquivo guardado no storage
     #os conversores recebem um caminho, então salvamos numa pasta temporária;
-    #o "with" apaga a pasta (e o csv) sozinho no fim, mesmo se der erro
+    #o "with" apaga a pasta sozinho no fim, mesmo se der erro
     with tempfile.TemporaryDirectory() as pasta:
-        caminho = os.path.join(pasta, "entrada.csv")
+        caminho = os.path.join(pasta, f"entrada{extensao}")
         with open(caminho, "wb") as f:
             f.write(conteudo)
 
@@ -68,11 +68,10 @@ def converter_bytes(conteudo):
     return formato, df_focus, identificadas
 
 def colunas_identificadas(caminho_arquivo, formato):
-    #quais colunas do csv original foram reconhecidas e para qual coluna FOCUS cada uma foi
-    #lê só o cabeçalho (nrows=0), então é barato mesmo com o arquivo grande
-    colunas_csv = pd.read_csv(caminho_arquivo, nrows=0).columns
+    #quais colunas do arquivo original foram reconhecidas e para qual coluna FOCUS cada uma foi
+    colunas_origem = ler_colunas(caminho_arquivo)
     mapa = MAPEAMENTOS[formato]
-    return [{"origem": c, "focus": mapa[c]} for c in colunas_csv if c in mapa]
+    return [{"origem": c, "focus": mapa[c]} for c in colunas_origem if c in mapa]
 
 
 def colunas_focus_preenchidas(df_focus):

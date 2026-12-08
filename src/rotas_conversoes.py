@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from src.armazenamento import apagar_arquivos, caminho_do_arquivo, guardar_arquivo
 from src.autenticacao import UsuarioAtual, usuario_atual
+from src.leitura import CONTENT_TYPES, obter_extensao
 
 logger = logging.getLogger(__name__)
 
@@ -31,13 +32,17 @@ def registrar_conversao(
     #o nome vem do cliente, então ficamos só com o nome do arquivo (sem pastas) e cortamos o tamanho
     nome = os.path.basename((nome_arquivo or "").replace("\\", "/")).strip() or "arquivo.csv"
 
+    extensao = obter_extensao(nome)
+    if extensao not in CONTENT_TYPES:
+        extensao = ".csv"
+
     #o id é criado aqui, e não pelo banco, para o caminho do arquivo já nascer com ele
     #(a tabela conversoes não tem policy de UPDATE: gravar o caminho depois não funcionaria)
     conversao_id = str(uuid4())
-    caminho = caminho_do_arquivo(usuario, conversao_id)
+    caminho = caminho_do_arquivo(usuario, conversao_id, extensao)
 
     #primeiro o arquivo; se o upload falhar, a conversão entra no histórico sem arquivo (arquivo_path vazio)
-    if not guardar_arquivo(usuario, caminho, conteudo):
+    if not guardar_arquivo(usuario, caminho, conteudo, CONTENT_TYPES[extensao]):
         caminho = None
 
     try:

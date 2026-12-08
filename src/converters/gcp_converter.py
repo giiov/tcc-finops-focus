@@ -3,11 +3,11 @@ import pandas as pd
 
 from src.mapping.gcp_mapping import GCP_MAPPING
 from src.schemas.focus_schema import COLUNAS_OFICIAIS_FOCUS
-
+from src.leitura import ler_tabela
 
 def converter_gcp(caminho_arquivo):
 
-    df = pd.read_csv(caminho_arquivo)
+    df = ler_tabela(caminho_arquivo)
 
     df = df.rename(columns=GCP_MAPPING)
 
