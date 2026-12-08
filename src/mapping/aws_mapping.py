@@ -29,6 +29,7 @@ AWS_MAPPING = {
 
     # Serviço e recurso
     "lineItem/ResourceId": "ResourceId",
+    "product/ProductFamily": "ResourceType",
     "product/ProductName": "ServiceName",
 
     # Emissor da fatura
