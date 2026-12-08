@@ -116,6 +116,10 @@ def converter_azure(caminho_arquivo):
         "credit": "Credit",
         "tax": "Tax",
         "adjustment": "Adjustment",
+        "refund": "Purchase",
+        "unusedreservation": "Usage",
+        "unusedsavingsplan": "Usage",
+        "roundingadjustment": "Adjustment",
     }
 
 
@@ -140,6 +144,11 @@ def converter_azure(caminho_arquivo):
 
 
     df["ChargeClass"] = None
+    if "ChargeType" in df.columns:
+        df.loc[charge_type.eq("refund"), "ChargeClass"] = "Correction"
+        df["ChargeCategory"] = df["ChargeCategory"].where(
+            df["ChargeCategory"].notna() | charge_type.isna(), "Adjustment"
+        )
 
     def calcular_billed_cost(linha):
 
@@ -199,13 +208,8 @@ def converter_azure(caminho_arquivo):
         df["BilledCost"] = None
 
     def calcular_effective_cost(linha):
-
-        billed_cost = pd.to_numeric(
-            linha.get("BilledCost"),
-            errors="coerce"
-        )
-
-        if pd.isna(billed_cost):
+        custo_linha = pd.to_numeric(linha.get("CostInBillingCurrency"), errors="coerce")
+        if pd.isna(custo_linha):
             return None
 
         tipo = str(
@@ -242,9 +246,9 @@ def converter_azure(caminho_arquivo):
             tipo == "usage"
             and eh_compromisso
         ):
-            return billed_cost
+            return custo_linha
 
-        return billed_cost
+        return pd.to_numeric(linha.get("BilledCost"), errors="coerce")
 
 
     df["EffectiveCost"] = df.apply(
@@ -298,16 +302,8 @@ def converter_azure(caminho_arquivo):
         # Quando o cálculo não puder ser realizado,
         # usamos o custo disponível como fallback
         # operacional do projeto.
-        df["ContractedCost"] = (
-            df["ContractedCost"]
-            .fillna(df["BilledCost"])
-        )
-
     else:
-
-        df["ContractedCost"] = (
-            df["BilledCost"]
-        )
+        df["ContractedCost"] = None
 
     if "ListCost" in df.columns:
 
@@ -316,20 +312,13 @@ def converter_azure(caminho_arquivo):
             errors="coerce"
         )
 
-        df["ListCost"] = (
-            df["ListCost"]
-            .fillna(
-                df["ContractedCost"]
-            )
-        )
+        df["ListCost"] = pd.to_numeric(df["ListCost"], errors="coerce")
 
     else:
 
         # Fallback operacional quando a fonte não
         # fornece explicitamente o custo de lista.
-        df["ListCost"] = (
-            df["ContractedCost"]
-        )
+        df["ListCost"] = None
 
     if "ServiceName" not in df.columns:
         df["ServiceName"] = None
@@ -338,6 +327,18 @@ def converter_azure(caminho_arquivo):
     # do FOCUS adotadas pelo projeto.
 
     MAPA_SERVICE_CATEGORY = {
+        "microsoft.compute": "Compute",
+        "microsoft.storage": "Storage",
+        "microsoft.web": "Compute",
+        "microsoft.sql": "Databases",
+        "microsoft.network": "Networking",
+        "microsoft.operationalinsights": "Management and Governance",
+        "microsoft.containerservice": "Compute",
+        "microsoft.documentdb": "Databases",
+        "microsoft.cache": "Databases",
+        "microsoft.analysisservices": "Analytics",
+        "microsoft.synapse": "Analytics",
+        "microsoft.machinelearningservices": "AI and Machine Learning",
 
         # Compute
         "virtual machines": "Compute",

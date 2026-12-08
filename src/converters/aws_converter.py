@@ -65,6 +65,18 @@ def converter_aws(caminho_arquivo):
 
     df = df.rename(columns=AWS_MAPPING)
 
+    # Une nomes alternativos do mesmo serviÃ§o para os grÃ¡ficos e indicadores.
+    aliases_servico = {
+        "amazon ec2": "Amazon Elastic Compute Cloud",
+        "amazon s3": "Amazon Simple Storage Service",
+        "amazon rds": "Amazon Relational Database Service",
+    }
+    if "ServiceName" in df.columns:
+        df["ServiceName"] = df["ServiceName"].apply(
+            lambda nome: aliases_servico.get(str(nome).strip().lower(), nome)
+            if pd.notna(nome) else nome
+        )
+
     for coluna in [
         "ChargePeriodStart",
         "ChargePeriodEnd",
@@ -94,6 +106,7 @@ def converter_aws(caminho_arquivo):
         "Usage": "Usage",
         "DiscountedUsage": "Usage",
         "SavingsPlanCoveredUsage": "Usage",
+        "SavingsPlanNegation": "Usage",
 
         "Tax": "Tax",
 
@@ -113,13 +126,10 @@ def converter_aws(caminho_arquivo):
     # não informa necessariamente a categoria econômica
     # original que está sendo devolvida.
     #
-    # SavingsPlanNegation também permanece sem categoria,
-    # pois é uma linha técnica usada pela AWS para compensar
-    # o custo On-Demand da linha coberta.
-
-    # LineItemType não é suficiente para determinar
+    # SavingsPlanNegation is a usage offset for covered Savings Plan charges.\n\n    # LineItemType não é suficiente para determinar
     # genericamente a classe Correction do FOCUS.
     df["ChargeClass"] = None
+    df.loc[line_item_type.eq("Refund"), "ChargeClass"] = "Correction"
 
     if "BilledCost" in df.columns:
 

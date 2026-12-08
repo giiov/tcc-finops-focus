@@ -141,6 +141,10 @@ def converter_oracle(caminho_arquivo):
 
         "networking": "Networking",
         "virtual cloud network": "Networking",
+        "load balancer": "Networking",
+        "functions": "Compute",
+        "container engine for kubernetes": "Compute",
+        "logging analytics": "Management and Governance",
     }
 
 
@@ -164,7 +168,12 @@ def converter_oracle(caminho_arquivo):
         df["ServiceCategory"] = "Other"
 
 
-    df["ResourceType"] = None
+    if "ResourceId" in df.columns:
+        df["ResourceType"] = df["ResourceId"].astype("string").str.extract(
+            r"^ocid1\.([a-z0-9]+)\.", expand=False
+        )
+    else:
+        df["ResourceType"] = None
 
     colunas_de_tags = [
         coluna

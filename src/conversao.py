@@ -85,19 +85,20 @@ def tabela_para_registros(df, limite):
     #passar por to_json resolve NaN, NaT e datas, que o json normal do python não aceita
     return json.loads(df.head(limite).to_json(orient="records", date_format="iso"))
 
+def _coluna_custo_analitico(df_focus):
+    """Custo amortizado para análises de consumo; faturamento fica em BilledCost."""
+    if "EffectiveCost" in df_focus.columns and df_focus["EffectiveCost"].notna().any():
+        return "EffectiveCost"
+    return "BilledCost"
+
+
 def custo_por_servico(df_focus, limite=10):
-    #agrupa as linhas pelo nome do seviço e soma o BilledCost de cada grup
-    #usa a tabela inteira, não só as 100 linhas de amostra
-    soma = df_focus.groupby("ServiceName")["BilledCost"].sum()
-
-    #ordena do maior para o menor e fica só com os limites primeiros, para melhorar a elegibilidade
-    soma = soma.sort_values(ascending=False).head(limite)
-
-    #devolve no formato do char.js: rotulos (eixo x) e valores (altura das barras)
-    return {
-        "rotulos": list(soma.index),
-        "valores": [round(float(v), 2) for v in soma.values],
-    }
+    coluna_custo = _coluna_custo_analitico(df_focus)
+    dados = df_focus.dropna(subset=["ServiceName"])
+    soma = dados.groupby("ServiceName")[coluna_custo].sum().sort_values(ascending=False)
+    if len(soma) > limite:
+        soma = pd.concat([soma.head(limite), pd.Series({"Outros": soma.iloc[limite:].sum()})])
+    return {"rotulos": [str(r) for r in soma.index], "valores": [round(float(v), 2) for v in soma.values]}
 
 def _para_lista(soma):
     #funcao auxiliar (o "_" no começo avisa que é de uso interno deste arquivo)
@@ -114,12 +115,12 @@ def _tem_coluna(df_focus, coluna):
     return coluna in df_focus.columns and df_focus[coluna].notna().any()
 
 
-def _top_positivos(df_focus, coluna, limite=None):
+def _top_positivos(df_focus, coluna, limite=None, coluna_custo="BilledCost"):
     #soma o custo por "coluna", ignora grupos com total zero ou negativo e ordena do maior para o menor
     #rosca, treemap e ranking não conseguem desenhar valores negativos, por isso o filtro
     if not _tem_coluna(df_focus, coluna):
         return None
-    soma = df_focus.groupby(coluna)["BilledCost"].sum()
+    soma = df_focus.groupby(coluna)[coluna_custo].sum()
     soma = soma[soma > 0].sort_values(ascending=False)
     if limite:
         soma = soma.head(limite)
@@ -136,7 +137,8 @@ def custo_por_dia(df_focus):
     datas = pd.to_datetime(df_focus["ChargePeriodStart"], errors="coerce", utc=True)
 
     #strftime corta a hora e deixa só "2026-10-01"; agrupa por esse dia e soma
-    soma = df_focus.groupby(datas.dt.strftime("%Y-%m-%d"))["BilledCost"].sum()
+    coluna_custo = _coluna_custo_analitico(df_focus)
+    soma = df_focus.groupby(datas.dt.strftime("%Y-%m-%d"))[coluna_custo].sum()
     if soma.empty:
         return None
 
@@ -146,16 +148,28 @@ def custo_por_dia(df_focus):
 
 def custo_por_categoria(df_focus):
     #rosca: proporção do gasto por tipo de serviço (Compute, Storage, Networking...)
-    soma = _top_positivos(df_focus, "ServiceCategory")
+    coluna_custo = _coluna_custo_analitico(df_focus)
+    dados = df_focus
+    if "ChargeCategory" in dados.columns:
+        dados = dados.loc[dados["ChargeCategory"].eq("Usage")]
+    soma = _top_positivos(dados, "ServiceCategory", coluna_custo=coluna_custo)
     return _para_lista(soma) if soma is not None else None
 
 
 def custo_por_tipo_cobranca(df_focus):
     #barras horizontais: uso, impostos, créditos...
     #aqui NÃO filtramos os negativos, porque os créditos é que queremos enxergar
-    if not _tem_coluna(df_focus, "ChargeCategory"):
+    if not _tem_coluna(df_focus, "ChargeCategory") and not _tem_coluna(df_focus, "ChargeClass"):
         return None
-    soma = df_focus.groupby("ChargeCategory")["BilledCost"].sum()
+    rotulo = (
+        df_focus["ChargeCategory"].fillna("Não classificado").astype(str)
+        if "ChargeCategory" in df_focus.columns
+        else pd.Series("Não classificado", index=df_focus.index)
+    )
+    if "ChargeClass" in df_focus.columns:
+        correcao = df_focus["ChargeClass"].eq("Correction")
+        rotulo = rotulo.where(~correcao, rotulo + " (correção)")
+    soma = df_focus.groupby(rotulo)["BilledCost"].sum()
     return _para_lista(soma.sort_values(ascending=False))
 
 
@@ -168,11 +182,15 @@ def tipos_de_custo(df_focus):
         "BilledCost": "Cobrado",
         "EffectiveCost": "Efetivo",
     }
-    rotulos, valores = [], []
+    presentes = []
     for coluna, nome in colunas.items():
         if _tem_coluna(df_focus, coluna):
-            rotulos.append(nome)
-            valores.append(round(float(df_focus[coluna].sum()), 2))
+            presentes.append((coluna, nome))
+    if not presentes:
+        return None
+    base = df_focus.dropna(subset=[coluna for coluna, _ in presentes])
+    rotulos = [nome for _, nome in presentes]
+    valores = [round(float(base[coluna].sum()), 2) for coluna, _ in presentes]
     return {"rotulos": rotulos, "valores": valores} if rotulos else None
 
 
@@ -180,18 +198,26 @@ def custo_por_tipo_recurso(df_focus, limite=10):
     #treemap: quanto cada tipo de recurso custou (máquina virtual, disco, banco de dados...)
     #agrupamos por tipo, e não por conta, porque um arquivo costuma ter uma conta só
     #(um retângulo único, como no print) mas vários tipos de recurso
-    soma = _top_positivos(df_focus, "ResourceType", limite)
+    soma = _top_positivos(df_focus, "ResourceType", limite, _coluna_custo_analitico(df_focus))
     return _para_lista(soma) if soma is not None else None
 
 
 def top_recursos(df_focus, limite=5):
     #barras radiais: os recursos mais caros (uma máquina, um banco...)
-    soma = _top_positivos(df_focus, "ResourceId", limite)
+    soma = _top_positivos(df_focus, "ResourceId", limite, _coluna_custo_analitico(df_focus))
     if soma is None:
         return None
     lista = _para_lista(soma)
+    lista["rotulos_completos"] = lista["rotulos"].copy()
     #o id completo é enorme (um caminho inteiro); ficamos só com o pedaço depois da última "/"
-    lista["rotulos"] = [r.split("/")[-1] for r in lista["rotulos"]]
+    def rotulo_recurso(recurso):
+        if recurso.lower().startswith("ocid1."):
+            partes = recurso.split(".")
+            tipo = partes[1] if len(partes) > 1 else "recurso"
+            return f"{tipo} …{recurso[-6:]}"
+        return recurso.rsplit("/", 1)[-1]
+
+    lista["rotulos"] = [rotulo_recurso(r) for r in lista["rotulos"]]
     return lista
 
 
@@ -218,14 +244,21 @@ def custo_por_tag(df_focus, limite=8):
     chaves = pd.Series([k for t in tags for k in t]).value_counts()
     if chaves.empty:
         return None
-    chave = chaves.index[0]
+    maior_frequencia = chaves.max()
+    chave = sorted(str(k) for k, n in chaves.items() if n == maior_frequencia)[0]
 
     #para cada linha pega o valor dessa tag (ou vazio, que o groupby ignora) e soma o custo
-    valor_da_tag = tags.apply(lambda t: str(t[chave]) if chave in t else None)
-    soma = df_focus.groupby(valor_da_tag)["BilledCost"].sum()
-    soma = soma[soma > 0].sort_values(ascending=False).head(limite)
+    valor_da_tag = tags.apply(lambda t: str(t[chave]) if chave in t else "(sem tag)")
+    soma = df_focus.groupby(valor_da_tag)[_coluna_custo_analitico(df_focus)].sum()
+    soma = soma[soma > 0].sort_values(ascending=False)
     if soma.empty:
         return None
+
+    if "(sem tag)" in soma.index and len(soma) > limite:
+        sem_tag = soma.loc["(sem tag)"]
+        soma = pd.concat([soma.drop("(sem tag)").head(limite - 1), pd.Series({"(sem tag)": sem_tag})])
+    else:
+        soma = soma.head(limite)
 
     lista = _para_lista(soma)
     lista["chave"] = str(chave)
@@ -233,19 +266,27 @@ def custo_por_tag(df_focus, limite=8):
 
 
 def resumo_custos(df_focus):
-    #cartões do topo: números grandes que resumem o arquivo
     custo = df_focus["BilledCost"]
-    por_servico = custo.groupby(df_focus["ServiceName"]).sum()
+    moedas = sorted(str(m) for m in df_focus["BillingCurrency"].dropna().unique()) if _tem_coluna(df_focus, "BillingCurrency") else []
+    moeda = moedas[0] if len(moedas) == 1 else None
+    multiplas_moedas = len(moedas) > 1
+    uso = df_focus.loc[df_focus["ChargeCategory"].eq("Usage")] if "ChargeCategory" in df_focus.columns else df_focus
+    coluna_custo = _coluna_custo_analitico(df_focus)
+    por_servico = uso.groupby("ServiceName")[coluna_custo].sum() if "ServiceName" in uso.columns else pd.Series(dtype=float)
 
-    moeda = None
-    if _tem_coluna(df_focus, "BillingCurrency"):
-        moeda = str(df_focus["BillingCurrency"].dropna().iloc[0])
+    if "ChargeCategory" in df_focus.columns:
+        creditos = float(df_focus.loc[df_focus["ChargeCategory"].eq("Credit"), "BilledCost"].sum())
+        if "ServiceProviderName" in df_focus.columns and df_focus["ServiceProviderName"].eq("Google Cloud").any() and "ContractedCost" in df_focus.columns:
+            creditos = float((df_focus["ContractedCost"] - df_focus["BilledCost"]).sum())
+    else:
+        creditos = 0.0
 
     return {
-        "custo_total": round(float(custo.sum()), 2),
-        "qtd_servicos": int(df_focus["ServiceName"].nunique()),
+        "custo_total": None if multiplas_moedas else round(float(custo.sum()), 2),
+        "qtd_servicos": int(uso["ServiceName"].nunique()) if "ServiceName" in uso.columns else 0,
         "servico_mais_caro": str(por_servico.idxmax()) if not por_servico.empty else None,
-        #créditos e descontos aparecem como valores negativos no BilledCost
-        "creditos": round(float(custo[custo < 0].sum()), 2),
+        "creditos": round(creditos, 2),
         "moeda": moeda,
+        "moedas": moedas,
+        "multiplas_moedas": multiplas_moedas,
     }

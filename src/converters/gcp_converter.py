@@ -26,6 +26,24 @@ def converter_gcp(caminho_arquivo):
     # Não classificamos serviços manualmente para evitar
     # introduzir uma taxonomia criada pelo projeto.
     df["ServiceCategory"] = None
+    MAPA_SERVICE_CATEGORY = {
+        "compute engine": "Compute",
+        "cloud run": "Compute",
+        "cloud functions": "Compute",
+        "kubernetes engine": "Compute",
+        "cloud storage": "Storage",
+        "cloud sql": "Databases",
+        "bigquery": "Analytics",
+        "cloud load balancing": "Networking",
+        "cloud networking": "Networking",
+        "cloud dns": "Networking",
+        "cloud monitoring": "Management and Governance",
+        "cloud logging": "Management and Governance",
+        "google cloud": "Other",
+    }
+    if "ServiceName" in df.columns:
+        service_normalizado = df["ServiceName"].astype("string").str.strip().str.lower()
+        df["ServiceCategory"] = service_normalizado.map(MAPA_SERVICE_CATEGORY).fillna("Other")
 
     # O Standard Export não possui granularidade de recurso
     # suficiente para ResourceId e ResourceType.
