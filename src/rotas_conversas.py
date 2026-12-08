@@ -1,14 +1,19 @@
 #rotas das conversas da Ada: todas exigem login e usam o token do usuário,
 #então o RLS do banco garante que cada pessoa só enxerga o que é dela
 
+import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.autenticacao import UsuarioAtual, usuario_atual
-
+from src.armazenamento import baixar_arquivo
 from src.assistente.ai.assistente import MAX_MENSAGEM_HISTORICO, ErroAssistente, responder
+from src.assistente.ai.contexto_arquivo import montar_contexto_arquivo
+from src.autenticacao import UsuarioAtual, usuario_atual
+from src.conversao import converter_bytes
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/conversas", tags=["conversas"])
 
@@ -24,7 +29,11 @@ LIMITE_CONTEUDO = 10000
 #str_strip_whitespace tira os espaços das pontas antes de validar: "   " vira "" e é recusado
 class NovaConversa(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
-    titulo: str | None = Field(default=None, min_length=1, max_length=100)
+
+    titulo: str | None = Field(
+        default=None, min_length=1, max_length=100
+    )
+    conversao_id: UUID | None = None
 
 
 class RenomearConversa(BaseModel):
@@ -45,7 +54,7 @@ def listar_conversas(usuario: UsuarioAtual = Depends(usuario_atual)):
     #lista lateral: da conversa com atividade mais recente para a mais antiga
     resposta = (
         usuario.banco.table("conversas")
-        .select("id, titulo, criado_em, atualizado_em")
+        .select("id, titulo, conversao_id, criado_em, atualizado_em")
         .order("atualizado_em", desc=True)
         .execute()
     )
@@ -58,7 +67,35 @@ def criar_conversa(
     usuario: UsuarioAtual = Depends(usuario_atual),
 ):
     titulo = (pedido.titulo if pedido else None) or TITULO_PADRAO
-    resposta = usuario.banco.table("conversas").insert({"titulo": titulo}).execute()
+    conversao_id = pedido.conversao_id if pedido else None
+
+    if conversao_id:
+        # verifica se a conversão existe e pertence ao usuário
+        conversao = (
+            usuario.banco.table("conversoes")
+            .select("id, nome_arquivo")
+            .eq("id", str(conversao_id))
+            .execute()
+        )
+
+        if not conversao.data:
+            raise HTTPException(
+                status_code=404,
+                detail="Conversão não encontrada.",
+            )
+
+        if not pedido.titulo:
+            titulo = f"Análise: {conversao.data[0]['nome_arquivo']}"[:100]
+
+    resposta = (
+        usuario.banco.table("conversas")
+        .insert({
+            "titulo": titulo,
+            "conversao_id": str(conversao_id) if conversao_id else None,
+        })
+        .execute()
+    )
+
     return resposta.data[0]
 
 
@@ -103,7 +140,7 @@ def _titulo_a_partir_do_texto(texto: str) -> str:
 def _buscar_conversa(usuario: UsuarioAtual, conversa_id: UUID) -> dict:
     resposta = (
         usuario.banco.table("conversas")
-        .select("id, titulo")
+        .select("id, titulo, conversao_id")
         .eq("id", str(conversa_id))
         .execute()
     )
@@ -111,6 +148,42 @@ def _buscar_conversa(usuario: UsuarioAtual, conversa_id: UUID) -> dict:
         raise HTTPException(status_code=404, detail="Conversa não encontrada.")
     return resposta.data[0]
 
+def _contexto_do_arquivo(usuario: UsuarioAtual, conversao_id: str | None):
+    #devolve (resumo_do_arquivo, arquivo_indisponivel)
+    #  conversa sem arquivo vinculado        -> (None, False): a Ada funciona como sempre
+    #  arquivo lido com sucesso              -> (texto, False)
+    #  vinculado, mas não deu para ler       -> (None, True): a Ada é avisada para não inventar
+    if not conversao_id:
+        return None, False
+
+    #a busca usa o token do usuário: o RLS garante que a conversão é dele
+    resposta = (
+        usuario.banco.table("conversoes")
+        .select("nome_arquivo, arquivo_path")
+        .eq("id", str(conversao_id))
+        .execute()
+    )
+    if not resposta.data:
+        return None, False
+
+    conversao = resposta.data[0]
+    if not conversao["arquivo_path"]:
+        return None, True
+
+    conteudo = baixar_arquivo(usuario, conversao["arquivo_path"])
+    if conteudo is None:
+        return None, True
+
+    try:
+        #reaproveita a mesma conversão do upload: o resumo sai da tabela FOCUS, não do CSV cru
+        formato, df_focus, identificadas = converter_bytes(conteudo)
+        texto = montar_contexto_arquivo(
+            conversao["nome_arquivo"], formato, len(df_focus), df_focus, identificadas
+        )
+        return texto, False
+    except Exception:
+        logger.warning("Não foi possível resumir o arquivo da conversa", exc_info=True)
+        return None, True
 
 @router.get("/{conversa_id}/mensagens")
 def listar_mensagens(conversa_id: UUID, usuario: UsuarioAtual = Depends(usuario_atual)):
@@ -135,6 +208,10 @@ def enviar_mensagem(
     usuario: UsuarioAtual = Depends(usuario_atual),
 ):
     conversa = _buscar_conversa(usuario, conversa_id)
+    
+    #se a conversa nasceu de um arquivo do histórico, a Ada recebe o resumo dele a cada mensagem
+    #(o resumo vai no prompt do sistema e não é gravado como mensagem: o histórico fica limpo)
+    resumo_arquivo, arquivo_indisponivel = _contexto_do_arquivo(usuario, conversa["conversao_id"])
 
     #memória da Ada: as últimas mensagens desta conversa, lidas do banco (da mais nova para a mais
     #antiga) e depois invertidas para ficarem em ordem cronológica
@@ -153,7 +230,9 @@ def enviar_mensagem(
             anteriores + [{"role": "user", "content": pedido.content}],
             cargo=pedido.cargo,
             provedores=pedido.provedores,
-)
+            contexto_arquivo=resumo_arquivo,
+            arquivo_indisponivel=arquivo_indisponivel,
+        )
     except ErroAssistente as erro:
         #as mensagens do ErroAssistente já foram escritas para o usuário ler
         raise HTTPException(status_code=503, detail=str(erro))

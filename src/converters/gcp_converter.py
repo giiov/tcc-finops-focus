@@ -26,11 +26,42 @@ def converter_gcp(caminho_arquivo):
     # Não classificamos serviços manualmente para evitar
     # introduzir uma taxonomia criada pelo projeto.
     df["ServiceCategory"] = None
+    MAPA_SERVICE_CATEGORY = {
+        "compute engine": "Compute",
+        "cloud run": "Compute",
+        "cloud functions": "Compute",
+        "kubernetes engine": "Compute",
+        "cloud storage": "Storage",
+        "cloud sql": "Databases",
+        "bigquery": "Analytics",
+        "cloud load balancing": "Networking",
+        "cloud networking": "Networking",
+        "cloud dns": "Networking",
+        "cloud monitoring": "Management and Governance",
+        "cloud logging": "Management and Governance",
+        "google cloud": "Other",
+    }
+    if "ServiceName" in df.columns:
+        service_normalizado = df["ServiceName"].astype("string").str.strip().str.lower()
+        df["ServiceCategory"] = service_normalizado.map(MAPA_SERVICE_CATEGORY).fillna("Other")
 
-    # O Standard Export não possui granularidade de recurso
-    # suficiente para ResourceId e ResourceType.
-    df["ResourceId"] = None
-    df["ResourceType"] = None
+    # O export detalhado pode conter nomes e caminhos de recurso.
+    # Mantemos o comportamento compatível com o Standard Export, que não os traz.
+    if "resource.global_name" in df.columns:
+        global_name = df["resource.global_name"].astype("string").str.strip()
+
+        if "ResourceId" not in df.columns:
+            df["ResourceId"] = global_name
+        else:
+            resource_id = df["ResourceId"].astype("string").str.strip().fillna("")
+            df["ResourceId"] = resource_id.mask(resource_id.eq(""), global_name)
+
+        caminho = global_name.str.rstrip("/")
+        df["ResourceType"] = caminho.str.extract(r"/([^/]+)/[^/]+$", expand=False)
+    else:
+        if "ResourceId" not in df.columns:
+            df["ResourceId"] = None
+        df["ResourceType"] = None
 
     if "invoice.month" in df.columns:
 

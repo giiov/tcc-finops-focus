@@ -13,6 +13,9 @@ GCP_MAPPING = {
     "service.description": "ServiceName",
     "sku.description": "ChargeDescription",
 
+    # Recurso (disponível no export detalhado)
+    "resource.name": "ResourceId",
+
     # Período da cobrança
     "usage_start_time": "ChargePeriodStart",
     "usage_end_time": "ChargePeriodEnd",

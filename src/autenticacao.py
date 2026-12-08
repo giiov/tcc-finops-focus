@@ -20,6 +20,8 @@ class UsuarioAtual:
     id: str
     #cliente do supabase que age COMO este usuário: o RLS do banco só deixa ele ver o que é dele
     banco: Client
+    #o token do usuário: o storage é chamado direto pela api REST e precisa dele no cabeçalho
+    token: str
 
 
 def _nao_autorizado(mensagem: str) -> HTTPException:
@@ -57,4 +59,4 @@ def usuario_atual(
     #a partir daqui as consultas ao banco usam o token do usuário (o RLS passa a valer)
     banco.postgrest.auth(token)
 
-    return UsuarioAtual(id=resposta.user.id, banco=banco)
+    return UsuarioAtual(id=resposta.user.id, banco=banco, token=token)

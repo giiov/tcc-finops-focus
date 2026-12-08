@@ -65,6 +65,18 @@ def converter_aws(caminho_arquivo):
 
     df = df.rename(columns=AWS_MAPPING)
 
+    # Une nomes alternativos do mesmo serviÃ§o para os grÃ¡ficos e indicadores.
+    aliases_servico = {
+        "amazon ec2": "Amazon Elastic Compute Cloud",
+        "amazon s3": "Amazon Simple Storage Service",
+        "amazon rds": "Amazon Relational Database Service",
+    }
+    if "ServiceName" in df.columns:
+        df["ServiceName"] = df["ServiceName"].apply(
+            lambda nome: aliases_servico.get(str(nome).strip().lower(), nome)
+            if pd.notna(nome) else nome
+        )
+
     for coluna in [
         "ChargePeriodStart",
         "ChargePeriodEnd",
@@ -94,6 +106,7 @@ def converter_aws(caminho_arquivo):
         "Usage": "Usage",
         "DiscountedUsage": "Usage",
         "SavingsPlanCoveredUsage": "Usage",
+        "SavingsPlanNegation": "Usage",
 
         "Tax": "Tax",
 
@@ -113,13 +126,10 @@ def converter_aws(caminho_arquivo):
     # não informa necessariamente a categoria econômica
     # original que está sendo devolvida.
     #
-    # SavingsPlanNegation também permanece sem categoria,
-    # pois é uma linha técnica usada pela AWS para compensar
-    # o custo On-Demand da linha coberta.
-
-    # LineItemType não é suficiente para determinar
+    # SavingsPlanNegation is a usage offset for covered Savings Plan charges.\n\n    # LineItemType não é suficiente para determinar
     # genericamente a classe Correction do FOCUS.
     df["ChargeClass"] = None
+    df.loc[line_item_type.eq("Refund"), "ChargeClass"] = "Correction"
 
     if "BilledCost" in df.columns:
 
@@ -309,10 +319,47 @@ def converter_aws(caminho_arquivo):
     if "PricingUnit" not in df.columns:
         df["PricingUnit"] = None
 
-    # Não inferimos ResourceType utilizando instanceType,
-    # productFamily ou valores artificiais como "General".
+    # product/ProductFamily é a fonte preferida; ARNs e prefixos conhecidos
+    # completam os tipos quando essa coluna não veio no export.
+    if "ResourceType" not in df.columns:
+        df["ResourceType"] = None
 
-    df["ResourceType"] = None
+    def inferir_tipo_resource_id(valor):
+        if pd.isna(valor):
+            return None
+        resource_id = str(valor).strip()
+        if resource_id.startswith("arn:"):
+            partes_arn = resource_id.split(":", 5)
+            if len(partes_arn) == 6:
+                servico, recurso = partes_arn[2].lower(), partes_arn[5].lower()
+                marcador = recurso.replace("/", ":").split(":", 1)[0]
+                tipos_arn = {
+                    ("ec2", "instance"): "Compute Instance",
+                    ("ec2", "volume"): "Storage Volume",
+                    ("rds", "db"): "Database Instance",
+                    ("lambda", "function"): "Lambda Function",
+                    ("s3", ""): "Bucket",
+                    ("dynamodb", "table"): "DynamoDB Table",
+                    ("eks", "cluster"): "Kubernetes Cluster",
+                }
+                tipo = tipos_arn.get((servico, marcador))
+                if tipo:
+                    return tipo
+                if servico == "s3" and marcador:
+                    return "Bucket"
+
+        if resource_id.startswith("i-"):
+            return "Compute Instance"
+        if resource_id.startswith("vol-"):
+            return "Storage Volume"
+        return None
+
+    ids_recurso = df["ResourceId"] if "ResourceId" in df.columns else pd.Series(None, index=df.index)
+    tipos_existentes = df["ResourceType"].astype("string").str.strip()
+    tipos_faltantes = tipos_existentes.isna() | tipos_existentes.eq("").fillna(False)
+    df.loc[tipos_faltantes, "ResourceType"] = ids_recurso[tipos_faltantes].apply(
+        inferir_tipo_resource_id
+    )
 
     MAPA_SERVICE_CATEGORY = {
         "amazon elastic compute cloud": "Compute",
