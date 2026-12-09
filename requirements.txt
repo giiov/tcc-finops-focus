@@ -7,6 +7,10 @@ uvicorn[standard]
 python-multipart
 supabase
 httpx
+pyarrow
+openpyxl
+xlrd
+
 
 #rodar esse comando no terminal:
 #pip install -r requirements.txt

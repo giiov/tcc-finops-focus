@@ -79,7 +79,7 @@ SECAO_ARQUIVO_INDISPONIVEL = """## ARQUIVO DA CONVERSA
 
 Esta conversa foi criada a partir de um arquivo do histórico do usuário, mas o conteúdo dele NÃO está disponível agora: ele foi convertido antes de os arquivos passarem a ser guardados, ou não foi possível abri-lo neste momento.
 - Não invente dados desse arquivo.
-- Se o usuário pedir uma análise dele, explique que não consegue ver o arquivo e sugira enviar o CSV de novo na página Início.
+- Se o usuário pedir uma análise dele, explique que não consegue ver o arquivo e sugira enviar o arquivo novamente (.csv, .parquet, .xlsx ou .json) na página Início.
 - Perguntas gerais sobre FinOps e FOCUS continuam normais."""
 
 def montar_prompt_sistema(cargo=None, provedores=None, contexto_arquivo=None, arquivo_indisponivel=False):

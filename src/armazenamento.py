@@ -18,11 +18,11 @@ BUCKET = "conversoes"
 TIMEOUT = 60
 
 
-def caminho_do_arquivo(usuario: UsuarioAtual, conversao_id: str) -> str:
+def caminho_do_arquivo(usuario: UsuarioAtual, conversao_id: str, extensao: str = ".csv") -> str:
     #a primeira pasta TEM que ser o id do usuário: é isso que as policies do bucket conferem
     #o nome do arquivo é o id da conversão, e não o nome original: nomes de arquivo podem ter
     #acento, espaço ou caractere que o storage recusa, e dois uploads com o mesmo nome se sobrescreveriam
-    return f"{usuario.id}/{conversao_id}.csv"
+    return f"{usuario.id}/{conversao_id}{extensao}"
 
 
 def _cabecalhos(usuario: UsuarioAtual) -> dict:
@@ -38,13 +38,18 @@ def _url(caminho: str = "") -> str:
     return f"{base}/storage/v1/object/{BUCKET}/{quote(caminho)}"
 
 
-def guardar_arquivo(usuario: UsuarioAtual, caminho: str, conteudo: bytes) -> bool:
+def guardar_arquivo(
+    usuario: UsuarioAtual,
+    caminho: str,
+    conteudo: bytes,
+    content_type: str = "text/csv",
+) -> bool:
     #devolve True se guardou. o arquivo é um extra: se falhar, quem chamou segue sem ele
     try:
         resposta = httpx.post(
             _url(caminho),
             content=conteudo,
-            headers={**_cabecalhos(usuario), "Content-Type": "text/csv"},
+            headers={**_cabecalhos(usuario), "Content-Type": content_type},
             timeout=TIMEOUT,
         )
         resposta.raise_for_status()

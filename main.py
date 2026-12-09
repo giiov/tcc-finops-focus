@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 # lê o .env antes de qualquer outra coisa; no render não há .env e isso não faz nada
 load_dotenv()
 
-import pandas as pd
+from src.leitura import EXTENSOES_ACEITAS, ArquivoIlegivel, obter_extensao
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -72,8 +72,12 @@ def converter(
     arquivo: UploadFile = File(...),
     usuario: UsuarioAtual = Depends(usuario_atual),
 ):
-    if not (arquivo.filename or "").lower().endswith(".csv"):
-        raise HTTPException(status_code=400, detail="Envie um arquivo com extensão .csv")
+    extensao = obter_extensao(arquivo.filename)
+    if extensao not in EXTENSOES_ACEITAS:
+        raise HTTPException(
+            status_code=400,
+            detail="Envie um arquivo .csv, .parquet, .xlsx ou .json.",
+        )
 
     #lê no máximo 1 byte a mais que o limite: se esse byte extra existir, o arquivo passou do limite
     #assim um arquivo gigante nunca é carregado inteiro na memória (o render grátis tem 512 MB)
@@ -84,12 +88,12 @@ def converter(
         raise HTTPException(status_code=413, detail=f"O arquivo passa do limite de {LIMITE_MB} MB.")
 
     try:
-        formato, df_focus, identificadas = converter_bytes(conteudo)
-    except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError):
-        raise HTTPException(status_code=400, detail="Não consegui ler o arquivo como CSV.")
+        formato, df_focus, identificadas = converter_bytes(conteudo, extensao)
+    except ArquivoIlegivel:
+        raise HTTPException(status_code=400, detail="Não consegui ler o arquivo enviado.")
     except FormatoNaoReconhecido:
         raise HTTPException(status_code=422, detail="Não foi possível identificar o provedor do arquivo.")
-
+    
     #o histórico (e o arquivo no storage) é gravado só depois de a conversão dar certo
     conversao_id = registrar_conversao(
         usuario, arquivo.filename, formato, len(df_focus), conteudo

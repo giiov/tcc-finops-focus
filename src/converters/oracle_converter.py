@@ -3,11 +3,12 @@ import pandas as pd
 
 from src.mapping.oracle_mapping import ORACLE_MAPPING
 from src.schemas.focus_schema import COLUNAS_OFICIAIS_FOCUS
+from src.leitura import ler_tabela
 
 
 def converter_oracle(caminho_arquivo):
 
-    df = pd.read_csv(caminho_arquivo)
+    df = ler_tabela(caminho_arquivo)
 
     df = df.rename(columns=ORACLE_MAPPING)
 

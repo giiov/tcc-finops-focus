@@ -12,6 +12,7 @@ from src.assistente.ai.assistente import MAX_MENSAGEM_HISTORICO, ErroAssistente,
 from src.assistente.ai.contexto_arquivo import montar_contexto_arquivo
 from src.autenticacao import UsuarioAtual, usuario_atual
 from src.conversao import converter_bytes
+from src.leitura import CONTENT_TYPES, obter_extensao
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +118,13 @@ def renomear_conversa(
     return resposta.data[0]
 
 
+@router.delete("", status_code=204)
+def apagar_historico_conversas(usuario: UsuarioAtual = Depends(usuario_atual)):
+    # O RLS limita a exclusão às conversas da pessoa autenticada.
+    # As mensagens vinculadas são apagadas pelo ON DELETE CASCADE do banco.
+    usuario.banco.table("conversas").delete().eq("user_id", str(usuario.id)).execute()
+
+
 @router.delete("/{conversa_id}", status_code=204)
 def apagar_conversa(conversa_id: UUID, usuario: UsuarioAtual = Depends(usuario_atual)):
     #as mensagens da conversa são apagadas junto (on delete cascade no banco)
@@ -175,8 +183,14 @@ def _contexto_do_arquivo(usuario: UsuarioAtual, conversao_id: str | None):
         return None, True
 
     try:
-        #reaproveita a mesma conversão do upload: o resumo sai da tabela FOCUS, não do CSV cru
-        formato, df_focus, identificadas = converter_bytes(conteudo)
+        # O Storage guarda os bytes originais e o nome conserva a extensão. Informe-a
+        # ao leitor: sem isso converter_bytes assume CSV e falha com XLSX, JSON ou Parquet.
+        extensao = obter_extensao(conversao["nome_arquivo"])
+        if extensao not in CONTENT_TYPES:
+            return None, True
+
+        # Reaproveita a conversão original e resume a tabela FOCUS, não o arquivo cru.
+        formato, df_focus, identificadas = converter_bytes(conteudo, extensao=extensao)
         texto = montar_contexto_arquivo(
             conversao["nome_arquivo"], formato, len(df_focus), df_focus, identificadas
         )
