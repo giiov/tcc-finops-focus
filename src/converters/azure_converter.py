@@ -6,9 +6,10 @@ from src.schemas.focus_schema import COLUNAS_OFICIAIS_FOCUS
 from src.leitura import ler_tabela
 
 
-def converter_azure(caminho_arquivo):
+def converter_azure(caminho_arquivo, df_entrada=None):
 
-    df = ler_tabela(caminho_arquivo)
+    # A rota pode fornecer a tabela já lida para evitar carregar o arquivo duas vezes.
+    df = df_entrada if df_entrada is not None else ler_tabela(caminho_arquivo)
 
     # Alguns exports utilizam BillingCurrencyCode
     # em vez de BillingCurrency.

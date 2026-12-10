@@ -1,5 +1,5 @@
 import os
-import tempfile
+from threading import Lock
 
 from dotenv import load_dotenv
 
@@ -27,13 +27,21 @@ from src.conversao import (
     top_recursos,
 )
 from src.rotas_conversas import router as rotas_conversas
-from src.rotas_conversoes import registrar_conversao, router as rotas_conversoes
+from src.rotas_conversoes import (
+    FalhaAoSalvarConversao,
+    registrar_conversao,
+    router as rotas_conversoes,
+)
 
-#mesmo limite do frontend (50 MB); o servidor confere de novo porque o frontend pode ser burlado
-LIMITE_MB = 50
+# Mesmo limite do frontend. O servidor confere também, pois a validação do navegador pode ser burlada.
+LIMITE_MB = 10
 
-#quantas linhas da tabela FOCUS voltam na resposta (a tabela inteira pode ter milhares)
-LINHAS_AMOSTRA = 100
+# A conversão devolve apenas uma prévia curta; a tabela completa sai pelas rotas paginadas.
+LINHAS_AMOSTRA = 5
+
+# O pandas pode usar muita memória durante uma conversão. Como o Render gratuito tem
+# 512 MB, este Lock impede que duas conversões ocupem essa memória ao mesmo tempo.
+LOCK_CONVERSAO = Lock()
 
 app = FastAPI(title="FOCUS Multi-Cloud API")
 
@@ -72,6 +80,14 @@ def converter(
     arquivo: UploadFile = File(...),
     usuario: UsuarioAtual = Depends(usuario_atual),
 ):
+    # Esta rota é síncrona e roda em uma thread do FastAPI. Se outra conversão já
+    # estiver usando o Lock, esta thread espera até ele ser liberado; não retorna erro.
+    # A seção crítica cobre leitura, conversão e armazenamento para limitar o pico de RAM.
+    with LOCK_CONVERSAO:
+        return _processar_conversao(arquivo, usuario)
+
+
+def _processar_conversao(arquivo: UploadFile, usuario: UsuarioAtual):
     extensao = obter_extensao(arquivo.filename)
     if extensao not in EXTENSOES_ACEITAS:
         raise HTTPException(
@@ -79,8 +95,8 @@ def converter(
             detail="Envie um arquivo .csv, .parquet, .xlsx ou .json.",
         )
 
-    #lê no máximo 1 byte a mais que o limite: se esse byte extra existir, o arquivo passou do limite
-    #assim um arquivo gigante nunca é carregado inteiro na memória (o render grátis tem 512 MB)
+    # Lê no máximo 1 byte além do limite para detectar excesso sem carregar um arquivo
+    # maior inteiro na memória. A leitura de limite + 1 byte é mantida de propósito.
     limite_bytes = LIMITE_MB * 1024 * 1024
     conteudo = arquivo.file.read(limite_bytes + 1)
 
@@ -95,11 +111,18 @@ def converter(
         raise HTTPException(status_code=422, detail="Não foi possível identificar o provedor do arquivo.")
     
     #o histórico (e o arquivo no storage) é gravado só depois de a conversão dar certo
-    conversao_id = registrar_conversao(
-        usuario, arquivo.filename, formato, len(df_focus), conteudo
-    )
+    try:
+        conversao_id = registrar_conversao(
+            usuario, arquivo.filename, formato, len(df_focus), conteudo, df_focus
+        )
+    except FalhaAoSalvarConversao as erro:
+        raise HTTPException(status_code=503, detail=str(erro)) from erro
 
-    return {
+    # O original já foi salvo no Storage; liberar os bytes antes de calcular os resumos
+    # evita mantê-los junto com o DataFrame durante o restante da resposta.
+    del conteudo
+
+    resposta = {
         "conversao_id": conversao_id,
         "formato": formato,
         "total_linhas": len(df_focus),
@@ -120,3 +143,8 @@ def converter(
             "resumo": resumo_custos(df_focus),
         },
     }
+
+    # A resposta contém só metadados, amostra e agregações; o DataFrame completo já foi
+    # persistido no Storage e pode ser liberado antes de o FastAPI serializar o JSON.
+    del df_focus
+    return resposta
