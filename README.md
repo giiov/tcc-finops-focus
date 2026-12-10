@@ -24,9 +24,9 @@ A API recebe arquivos CSV de custos de diferentes provedores, identifica a orige
 2. **Detecção:** o provedor é identificado pelas colunas do arquivo. Vence o formato com mais colunas em comum.
 3. **Conversão:** o conversor do provedor aplica os mapeamentos e as regras de transformação.
 4. **Padronização:** os dados ficam no schema FOCUS do projeto.
-5. **Resposta:** a API devolve o formato detectado, o total de linhas, as colunas, uma amostra das primeiras 100 linhas e os indicadores dos gráficos, calculados sobre a tabela inteira.
+5. **Resposta:** a API devolve o formato detectado, o total de linhas, as colunas, uma previa curta e os indicadores dos graficos, calculados sobre a tabela inteira.
 
-O arquivo é processado em uma pasta temporária e apagado ao fim da requisição. A API não guarda o CSV nem os dados convertidos.
+O arquivo e processado em uma pasta temporaria; o CSV FOCUS convertido fica no Supabase Storage privado, com nome derivado do id da conversao.
 
 A documentação interativa de todas as rotas (Swagger) é gerada automaticamente e fica em `/docs`.
 
@@ -103,13 +103,13 @@ tcc-finops-focus/
 
 ## Escopo e limitações atuais
 
-- A entrada de dados é feita por arquivos **CSV**, com limite de 50 MB.
+- A entrada aceita arquivos CSV, Parquet, XLSX e JSON de até 10 MB.
 - A identificação automática considera as colunas do arquivo e os mapeamentos implementados.
 - As transformações seguem regras específicas de cada provedor e o schema FOCUS adotado no projeto.
 - A disponibilidade dos campos depende das informações do arquivo de origem.
-- Os dados convertidos não são armazenados: a API devolve a amostra e os indicadores na própria resposta.
-- A Ada não analisa o arquivo enviado nem os dados processados.
-- Integrações diretas com contas de provedores e outros formatos de arquivo não fazem parte do fluxo atual.
+- O CSV FOCUS fica no Supabase Storage privado; a API usa pandas para entregar paginas e transmite o download completo.
+- A Ada recebe um resumo dos arquivos vinculados à conversa; as respostas se limitam aos dados desse resumo.
+- O sistema não acessa diretamente as contas dos provedores de nuvem.
 
 ---
 

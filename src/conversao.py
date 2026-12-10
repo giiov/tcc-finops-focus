@@ -5,7 +5,7 @@ import tempfile
 import pandas as pd
 
 from src.mapping.detector import detectar_formato
-from src.leitura import ArquivoIlegivel, ler_colunas
+from src.leitura import ArquivoIlegivel, ler_colunas, ler_tabela
 from src.mapping.aws_mapping import AWS_MAPPING
 from src.mapping.gcp_mapping import GCP_MAPPING
 from src.mapping.azure_mapping import AZURE_MAPPING
@@ -37,11 +37,13 @@ class FormatoNaoReconhecido(Exception):
     #erro só nosso: o csv é válido, mas não parece ser de nenhum dos 4 provedores
     pass
 
-def converter_arquivo(caminho_arquivo):
+def _converter_arquivo_com_colunas(caminho_arquivo):
     #detecta o provedor, chama o conversor certo e devolve (formato, tabela focus)
     #não sabe nada de web: recebe um caminho e devolve uma tabela, por isso dá para testar sem a api
     try:
-        formato = detectar_formato(caminho_arquivo)
+        df_entrada = ler_tabela(caminho_arquivo)
+        colunas_origem = list(df_entrada.columns)
+        formato = detectar_formato(caminho_arquivo, colunas=colunas_origem)
     except ArquivoIlegivel:
         #arquivo ilegível: deixa subir como está, quem chamou decide o que responder
         raise
@@ -49,7 +51,14 @@ def converter_arquivo(caminho_arquivo):
         #o detector levanta ValueError quando nenhuma coluna bate com nenhum provedor
         raise FormatoNaoReconhecido(str(erro)) from erro
 
-    df_focus = CONVERSORES[formato](caminho_arquivo)
+    identificadas = colunas_identificadas(caminho_arquivo, formato, colunas=colunas_origem)
+    df_focus = CONVERSORES[formato](caminho_arquivo, df_entrada=df_entrada)
+    return formato, df_focus, identificadas
+
+
+def converter_arquivo(caminho_arquivo):
+    # Mantém a resposta antiga (formato, tabela) para os outros usos do módulo.
+    formato, df_focus, _ = _converter_arquivo_com_colunas(caminho_arquivo)
     return formato, df_focus
 
 def converter_bytes(conteudo, extensao=".csv"):
@@ -62,14 +71,13 @@ def converter_bytes(conteudo, extensao=".csv"):
         with open(caminho, "wb") as f:
             f.write(conteudo)
 
-        formato, df_focus = converter_arquivo(caminho)
-        identificadas = colunas_identificadas(caminho, formato)
+        formato, df_focus, identificadas = _converter_arquivo_com_colunas(caminho)
 
     return formato, df_focus, identificadas
 
-def colunas_identificadas(caminho_arquivo, formato):
+def colunas_identificadas(caminho_arquivo, formato, colunas=None):
     #quais colunas do arquivo original foram reconhecidas e para qual coluna FOCUS cada uma foi
-    colunas_origem = ler_colunas(caminho_arquivo)
+    colunas_origem = colunas if colunas is not None else ler_colunas(caminho_arquivo)
     mapa = MAPEAMENTOS[formato]
     return [{"origem": c, "focus": mapa[c]} for c in colunas_origem if c in mapa]
 

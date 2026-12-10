@@ -7,10 +7,11 @@ from src.mapping.oracle_mapping import ORACLE_MAPPING
 
 #identifica se um arquivo csv é do formato gcp, aws, azure ou oracle
 #comparando as colunas com as chaves de cada mapping
-def detectar_formato(caminho_arquivo):
+def detectar_formato(caminho_arquivo, colunas=None):
 
-    #lê apenas o cabeçalho do arquivo (nrows=0), sem carregar os dados, pra saber quais colunas existem
-    colunas_arquivo = set(ler_colunas(caminho_arquivo))
+    # Quando a conversão já leu a tabela, reutilizamos as colunas dela para não
+    # reler JSON ou Excel. Chamadas antigas continuam podendo passar só o caminho.
+    colunas_arquivo = set(colunas if colunas is not None else ler_colunas(caminho_arquivo))
     #transforma as chaves de cada mapping em conjunto, para a comparação
     colunas_gcp = set(GCP_MAPPING.keys())
     colunas_aws = set(AWS_MAPPING.keys())
